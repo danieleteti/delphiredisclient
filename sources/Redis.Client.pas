@@ -24,10 +24,14 @@
 
 unit Redis.Client;
 
+{$IFDEF FPC}
+  {$MODE DELPHIUNICODE}
+{$ENDIF}
+
 interface
 
 uses
-  System.Generics.Collections, System.SysUtils, Redis.Command, Redis.Commons,
+  Generics.Collections, SysUtils, Redis.Command, Redis.Commons,
   Redis.Values;
 
 type
@@ -171,7 +175,7 @@ type
     // pubsub
 {$REGION PUBSUB}
     procedure SUBSCRIBE(const AChannels: array of string;
-      aCallback: TProc<string, string>;
+      aCallback: TRedisSubscribeCallback;
       aContinueOnTimeoutCallback: TRedisTimeoutCallback = nil;
       aAfterSubscribe: TRedisAction = nil);
     function PUBLISH(const AChannel: string; AMessage: string): Integer;
@@ -260,7 +264,7 @@ type
     function MOVE(const aKey: string; const aDB: Byte): boolean;
     function PERSIST(const aKey: string): boolean;
     function RANDOMKEY: TRedisString;
-    procedure SCAN(aPattern: string; aCallback: TProc<TArray<string>>);
+    procedure SCAN(aPattern: string; aCallback: TRedisScanCallback);
     // non system
     function InTransaction: boolean;
     // transations
@@ -310,7 +314,7 @@ begin
   Result := SADD(BytesOfUnicode(aKey), BytesOfUnicode(aValue));
 end;
 
-procedure TRedisClient.SCAN(aPattern: string; aCallback: TProc<TArray<string>>);
+procedure TRedisClient.SCAN(aPattern: string; aCallback: TRedisScanCallback);
 var
   lCmd: IRedisCommand;
   aCursor: integer;
@@ -728,9 +732,9 @@ var
 begin
   lCmd := NewRedisCommand('GEORADIUS');
   lCmd.Add(Key);
-  lCmd.Add(FormatFloat('0.0000000', Longitude));
-  lCmd.Add(FormatFloat('0.0000000', Latitude));
-  lCmd.Add(FormatFloat('0.0000000', Radius));
+  lCmd.Add(FormatFloat('0.0000000', Longitude, FFormatSettings));
+  lCmd.Add(FormatFloat('0.0000000', Latitude, FFormatSettings));
+  lCmd.Add(FormatFloat('0.0000000', Radius, FFormatSettings));
   lCmd.Add(REDIS_GEO_UNIT_STRING[&Unit]);
   if Count > -1 then
     lCmd.Add('COUNT').Add(Count);
@@ -1751,7 +1755,7 @@ begin
   Result := ParseIntegerResponse(FValidResponse);
 end;
 
-procedure TRedisClient.SUBSCRIBE(const AChannels: array of string; aCallback: TProc<string, string>; aContinueOnTimeoutCallback: TRedisTimeoutCallback = nil; aAfterSubscribe: TRedisAction = nil);
+procedure TRedisClient.SUBSCRIBE(const AChannels: array of string; aCallback: TRedisSubscribeCallback; aContinueOnTimeoutCallback: TRedisTimeoutCallback = nil; aAfterSubscribe: TRedisAction = nil);
 var
   I: Integer;
   lChannel, lValue: string;
@@ -1769,7 +1773,7 @@ begin
   begin
     lArrNull := ParseArrayResponseNULL;
     if (lArrNull.Items[0].Value.ToLower <> 'subscribe') or
-      (lArrNull.Items[1] <> AChannels[I]) then
+      (lArrNull.Items[1].ToString <> AChannels[I]) then
       raise ERedisException.Create('Invalid subscription response: ' +
         string.Join('-', lArrNull.ToArray))
   end;
@@ -1795,7 +1799,7 @@ begin
     end
     else
     begin
-      if lArrNull.Items[0] <> 'message' then
+      if lArrNull.Items[0].ToString <> 'message' then
         raise ERedisException.CreateFmt('Invalid reply: %s',
           [string.Join('-', lArrNull.ToArray)]);
       lChannel := lArrNull.Value[1];
@@ -2162,7 +2166,7 @@ end;
 function NewRedisCommand(const RedisCommandString: string): IRedisCommand;
 begin
   Result := TRedisCommand.Create;
-  TRedisCommand(Result).SetCommand(RedisCommandString);
+  Result.SetCommand(RedisCommandString);
 end;
 
 function TRedisClient.GEOADD(const Key: string; const Latitude, Longitude: Extended; Member: string): Integer;

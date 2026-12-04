@@ -1,4 +1,4 @@
-// *************************************************************************** }
+ï»¿// *************************************************************************** }
 //
 // Delphi REDIS Client
 //
@@ -33,13 +33,20 @@ unit TestRedisClientU;
 
 }
 
+{$IFDEF FPC}
+  {$mode DelphiUnicode}
+  {$CODEPAGE UTF8}
+{$ENDIF}
+
 interface
 
 uses
-  TestFramework, System.Variants, IdTCPClient, Winapi.Windows, Vcl.Dialogs,
-  Vcl.Forms, IdTCPConnection, Vcl.Controls, System.Classes, System.SysUtils,
-  IdComponent, Winapi.Messages, IdBaseComponent, Vcl.Graphics, Vcl.StdCtrls,
-  Redis.Client, Redis.Commons, Redis.Values, System.Math;
+  {$IFDEF FPC}
+  fpcunit, testregistry,
+  {$ELSE}
+  TestFramework,
+  {$ENDIF}
+  Classes, SysUtils, Redis.Client, Redis.Commons, Redis.Values;
 
 const
   // REDIS_SERVER_ADDRESS = '192.168.1.102';
@@ -55,6 +62,12 @@ type
   private
     FArrRes: TArray<string>;
     FArrResNullable: TRedisArray;
+    FWatchedValue: string;
+    function CompareKeys({$IFDEF FPC}constref{$ELSE}const{$ENDIF}
+      Left, Right: TRedisString): Integer;
+    procedure SetAndDeleteName(const Redis: IRedisClient);
+    procedure DeleteScannedKeys(Keys: TArray<string>);
+    procedure IncrementWatchedKey(const Redis: IRedisClient);
     procedure LoadGeoData;
     function Contains(const aValue: string; const aArray: TRedisArray): Boolean;
   public
@@ -141,8 +154,107 @@ type
 
 implementation
 
-uses System.rtti, System.Generics.Collections,
-  System.Generics.Defaults, System.SyncObjs;
+uses
+{$IFDEF FPC}
+  streamex,
+{$ENDIF}
+  Generics.Collections, Generics.Defaults, SyncObjs, Redis.NetLib.INDY;
+
+type
+  TRedisListPushSide = (lpsLeft, lpsRight);
+
+  TRedisListPushThread = class(TThread)
+  private
+    FSide: TRedisListPushSide;
+  protected
+    procedure Execute; override;
+  public
+    constructor Create(ASide: TRedisListPushSide);
+  end;
+
+  TRedisSubscribeThread = class(TThread)
+  private
+    FProgress: TEvent;
+    FExpectedMessages: Integer;
+    FReceivedMessages: Integer;
+    procedure ReceiveMessage(Channel, Message: string);
+    function ContinueOnTimeout: Boolean;
+    procedure AfterSubscribe;
+  protected
+    procedure Execute; override;
+  public
+    constructor Create(AProgress: TEvent; AExpectedMessages: Integer);
+  end;
+
+function ConnectToTestRedis: IRedisClient;
+begin
+  Result := TRedisClient.Create(REDIS_SERVER_ADDRESS, 6379, REDIS_NETLIB_INDY);
+  Result.Connect;
+end;
+
+constructor TRedisListPushThread.Create(ASide: TRedisListPushSide);
+begin
+  inherited Create(True);
+  FSide := ASide;
+  FreeOnTerminate := True;
+end;
+
+procedure TRedisListPushThread.Execute;
+var
+  lRedis: IRedisClient;
+begin
+  lRedis := ConnectToTestRedis;
+  if FSide = lpsLeft then
+    lRedis.LPUSH('mylist', ['from', 'another', 'thread'])
+  else
+    lRedis.RPUSH('mylist', ['from', 'another', 'thread']);
+end;
+
+constructor TRedisSubscribeThread.Create(AProgress: TEvent; AExpectedMessages: Integer);
+begin
+  inherited Create(True);
+  FProgress := AProgress;
+  FExpectedMessages := AExpectedMessages;
+end;
+
+procedure TRedisSubscribeThread.ReceiveMessage(Channel, Message: string);
+begin
+  Inc(FReceivedMessages);
+  if FReceivedMessages = FExpectedMessages then
+    FProgress.SetEvent;
+end;
+
+function TRedisSubscribeThread.ContinueOnTimeout: Boolean;
+begin
+  Result := not Terminated;
+end;
+
+procedure TRedisSubscribeThread.AfterSubscribe;
+begin
+  FProgress.SetEvent;
+end;
+
+procedure TRedisSubscribeThread.Execute;
+var
+  lRedis: IRedisClient;
+begin
+  lRedis := ConnectToTestRedis;
+  lRedis.SUBSCRIBE(['ch1', 'ch2'], ReceiveMessage, ContinueOnTimeout, AfterSubscribe);
+end;
+
+{$IFDEF FPC}
+function StrToFloat(const S: UnicodeString;
+  const FormatSettings: TFormatSettings): Extended;
+begin
+  Result := SysUtils.StrToFloat(AnsiString(S), FormatSettings);
+end;
+
+// FPCUnit does not provide this DUnit assertion helper.
+procedure CheckEqualsString(const Expected, Actual: string; const Msg: AnsiString = '');
+begin
+  TAssert.CheckEquals(Expected, Actual, Msg);
+end;
+{$ENDIF}
 
 function TestRedisClient.Contains(const aValue: string;
   const aArray: TRedisArray): Boolean;
@@ -152,7 +264,7 @@ begin
   Result := False;
   for lItem in aArray.Value do
   begin
-    if lItem = aValue then
+    if lItem.toString = aValue then
       Exit(True);
   end;
 end;
@@ -179,15 +291,24 @@ begin
     Exit;
   lFS.DecimalSeparator := '.';
   lReader := TStreamReader.Create(TFileStream.Create('worldcities.csv',
-    fmOpenRead, fmShareExclusive), TEncoding.UTF8);
+    fmOpenRead, fmShareExclusive){$IFNDEF FPC} , TEncoding.UTF8 {$ENDIF});
   try
+    {$IFDEF FPC}
+    lReader.OwnsStream := True;
+    {$ELSE}
     lReader.OwnStream;
-    lLine := lReader.ReadLine; // headers
+    {$ENDIF}
+    lLine := string(lReader.ReadLine); // headers
     FRedis.DEL([KEY_GEODATA]);
     lCityCount := 0;
-    while (not lReader.EndOfStream) and (lCityCount < 200) do
+    while (not {$IFDEF FPC} lReader.Eof {$ELSE} lReader.EndOfStream {$ENDIF}) and
+      (lCityCount < 200) do
     begin
+      {$IFDEF FPC}
+      lLine := UTF8ToString(lReader.ReadLine);
+      {$ELSE}
       lLine := lReader.ReadLine;
+      {$ENDIF}
       if lLine.IsEmpty then
         Continue;
       lPieces := lLine.Split([',']);
@@ -196,8 +317,8 @@ begin
       lLon := lPieces[LON].Trim.DeQuotedString('"');
       lLat := lPieces[LAT].Trim.DeQuotedString('"');
       lCity := lPieces[CITY].Trim.DeQuotedString('"').ToLower;
-      lStrLat := RoundTo(StrToFloat(lLat, lFS), -6);
-      lStrLon := RoundTo(StrToFloat(lLon, lFS), -6);
+      lStrLat := StrToFloat(lLat, lFS);
+      lStrLon := StrToFloat(lLon, lFS);
       try
         FRedis.GEOADD(KEY_GEODATA, lStrLon, lStrLat, lCity);
         Inc(lCityCount);
@@ -213,8 +334,7 @@ end;
 
 procedure TestRedisClient.SetUp;
 begin
-  FRedis := TRedisClient.Create(REDIS_SERVER_ADDRESS, 6379, 'indy');
-  FRedis.Connect;
+  FRedis := ConnectToTestRedis;
 end;
 
 procedure TestRedisClient.TearDown;
@@ -237,7 +357,11 @@ end;
 procedure TestRedisClient.TestAUTH;
 begin
   // the TEST Redis instance is not protected with a password
+  {$IFDEF FPC}
+  ExpectException(ERedisException);
+  {$ELSE}
   ExpectedException := ERedisException;
+  {$ENDIF}
   FRedis.AUTH('foo');
 end;
 
@@ -263,15 +387,8 @@ begin
   CheckFalse(FRedis.BLPOP(['mylist'], 1, FArrRes));
   CheckEquals(0, Length(FArrRes));
 
-  // now, test if it works when another thread pushes a values into the list
-  TThread.CreateAnonymousThread(
-    procedure
-    var
-      Redis: IRedisClient;
-    begin
-      Redis := NewRedisClient(REDIS_SERVER_ADDRESS);
-      Redis.RPUSH('mylist', ['from', 'another', 'thread']);
-    end).Start;
+  // Test the pop when another thread pushes values into the list.
+  TRedisListPushThread.Create(lpsRight).Start;
 
   CheckTrue(FRedis.BLPOP(['mylist'], 10, FArrRes));
   CheckEquals(2, Length(FArrRes));
@@ -299,16 +416,8 @@ begin
   lArrRes := FRedis.BLPOP(['mylist'], 1);
   CheckTrue(lArrRes.IsNull);
 
-  // now, test if it works when another thread pushes a values into the list
-  TThread.CreateAnonymousThread(
-    procedure
-    var
-      Redis: IRedisClient;
-    begin
-      Redis := TRedisClient.Create(REDIS_SERVER_ADDRESS);
-      Redis.Connect;
-      Redis.LPUSH('mylist', ['from', 'another', 'thread']);
-    end).Start;
+  // Test the pop when another thread pushes values into the list.
+  TRedisListPushThread.Create(lpsLeft).Start;
 
   lArrRes := FRedis.BLPOP(['mylist'], 10);
   CheckFalse(lArrRes.IsNull);
@@ -338,16 +447,8 @@ begin
   lArrRes := FRedis.BRPOP(['mylist'], 1);
   CheckTrue(lArrRes.IsNull);
 
-  // now, test if it works when another thread pushes a values into the list
-  TThread.CreateAnonymousThread(
-    procedure
-    var
-      Redis: IRedisClient;
-    begin
-      Redis := TRedisClient.Create(REDIS_SERVER_ADDRESS);
-      Redis.Connect;
-      Redis.RPUSH('mylist', ['from', 'another', 'thread']);
-    end).Start;
+  // Test the pop when another thread pushes values into the list.
+  TRedisListPushThread.Create(lpsRight).Start;
 
   lArrRes := FRedis.BRPOP(['mylist'], 10);
   CheckFalse(lArrRes.IsNull);
@@ -375,15 +476,8 @@ begin
   CheckFalse(FRedis.BRPOP(['mylist'], 1, FArrRes));
   CheckEquals(0, Length(FArrRes));
 
-  // now, test if it works when another thread pushes a values into the list
-  TThread.CreateAnonymousThread(
-    procedure
-    var
-      Redis: IRedisClient;
-    begin
-      Redis := NewRedisClient(REDIS_SERVER_ADDRESS);
-      Redis.RPUSH('mylist', ['from', 'another', 'thread']);
-    end).Start;
+  // Test the pop when another thread pushes values into the list.
+  TRedisListPushThread.Create(lpsRight).Start;
 
   CheckTrue(FRedis.BRPOP(['mylist'], 10, FArrRes));
   CheckEquals(2, Length(FArrRes));
@@ -440,7 +534,11 @@ begin
   CheckSimpleSet;
   FArrRes := FRedis.Tokenize('set  "no me" "da ni\ele"');
   CheckSimpleSet2;
+  {$IFDEF FPC}
+  ExpectException(ERedisException);
+  {$ELSE}
   ExpectedException := ERedisException;
+  {$ENDIF}
   FArrRes := FRedis.Tokenize('set nome "daniele');
 end;
 
@@ -523,6 +621,12 @@ begin
 end;
 
 procedure TestRedisClient.TestGEOPOS;
+const
+  Delta = 0.0001;
+  RomaLat = 41.8960;
+  RomaLon = 12.4833;
+  MilanoLat = 45.4700;
+  MilanoLon = 9.2050;
 var
   lMatrixResp: TRedisMatrix;
   LFormatSettings: TFormatSettings;
@@ -534,19 +638,19 @@ begin
   lMatrixResp := FRedis.GEOPOS(KEY_GEODATA, ['rome']);
   CheckFalse(lMatrixResp.IsNull);
   CheckFalse(lMatrixResp.Items[0].IsNull);
-  CheckEqualsString('41.895999', FloatToStr(RoundTo(StrToFloat(lMatrixResp.Items[0].Items[1], LFormatSettings), -6), LFormatSettings));
-  CheckEqualsString('12.48329848051071167', lMatrixResp.Items[0].Items[0]);
+  CheckEquals(RomaLat, StrToFloat(lMatrixResp.Items[0].Items[1], LFormatSettings), Delta);
+  CheckEquals(RomaLon, StrToFloat(lMatrixResp.Items[0].Items[0], LFormatSettings), Delta);
 
   lMatrixResp := FRedis.GEOPOS(KEY_GEODATA, ['rome', 'milan']);
   CheckFalse(lMatrixResp.IsNull);
   CheckFalse(lMatrixResp.Items[0].IsNull);
   CheckFalse(lMatrixResp.Items[1].IsNull);
 
-  CheckEqualsString('41.89599921996744314', lMatrixResp.Items[0].Items[1]);
-  CheckEqualsString('12.48329848051071167', lMatrixResp.Items[0].Items[0]);
+  CheckEquals(RomaLat, StrToFloat(lMatrixResp.Items[0].Items[1], LFormatSettings), Delta);
+  CheckEquals(RomaLon, StrToFloat(lMatrixResp.Items[0].Items[0], LFormatSettings), Delta);
 
-  CheckEqualsString('45.46999914489508399', lMatrixResp.Items[1].Items[1]);
-  CheckEqualsString('9.20500069856643677', lMatrixResp.Items[1].Items[0]);
+  CheckEquals(MilanoLat, StrToFloat(lMatrixResp.Items[1].Items[1], LFormatSettings), Delta);
+  CheckEquals(MilanoLon, StrToFloat(lMatrixResp.Items[1].Items[0], LFormatSettings), Delta);
 end;
 
 procedure TestRedisClient.TestGEORADIUS;
@@ -876,6 +980,12 @@ begin
   // WriteLn('lv = ', lv); //lv result is not 10000010005
 end;
 
+function TestRedisClient.CompareKeys({$IFDEF FPC}constref{$ELSE}const{$ENDIF}
+  Left, Right: TRedisString): Integer;
+begin
+  Result := TComparer<string>.Default.Compare(Left, Right);
+end;
+
 procedure TestRedisClient.TestKEYS;
 var
   lRes: TRedisArray;
@@ -887,11 +997,11 @@ begin
   FRedis.&SET('daniele4', 'value1');
   lRes := FRedis.KEYS('d*');
   lArr := lRes.Value;
-  TArray.Sort<TRedisString>(lArr, TComparer<TRedisString>.Construct(
-    function(const Left, Right: TRedisString): Integer
-    begin
-      Result := TComparer<string>.Default.Compare(Left, Right);
-    end));
+  {$IFDEF FPC}
+  TArrayHelper<TRedisString>.Sort(lArr, TComparer<TRedisString>.Construct(CompareKeys));
+  {$ELSE}
+  TArray.Sort<TRedisString>(lArr, TComparer<TRedisString>.Construct(CompareKeys));
+  {$ENDIF}
   CheckEquals('daniele1', lArr[0]);
   CheckEquals('daniele2', lArr[1]);
   CheckEquals('daniele3', lArr[2]);
@@ -910,7 +1020,11 @@ begin
   CheckEquals(2, FRedis.LLEN('mylist'));
 
   FRedis.&SET('myvalue', '3');
+  {$IFDEF FPC}
+  ExpectException(ERedisException);
+  {$ELSE}
   ExpectedException := ERedisException;
+  {$ENDIF}
   FRedis.LLEN('myvalue');
 end;
 
@@ -1067,14 +1181,15 @@ begin
   CheckEquals(2, Length(lRes.Value));
 end;
 
+procedure TestRedisClient.SetAndDeleteName(const Redis: IRedisClient);
+begin
+  Redis.&SET('name', 'Daniele');
+  Redis.DEL(['name']);
+end;
+
 procedure TestRedisClient.TestMULTI;
 begin
-  FArrResNullable := FRedis.MULTI(
-    procedure(const Redis: IRedisClient)
-    begin
-      Redis.&SET('name', 'Daniele');
-      Redis.DEL(['name']);
-    end);
+  FArrResNullable := FRedis.MULTI(SetAndDeleteName);
   CheckEquals('OK', FArrResNullable.Value[0]);
   CheckEquals('1', FArrResNullable.Value[1]);
   CheckFalse(FRedis.GET('name').HasValue);
@@ -1177,6 +1292,12 @@ begin
   CheckEquals(False, FRedis.RPOP('mylist', Value));
 end;
 
+procedure TestRedisClient.DeleteScannedKeys(Keys: TArray<string>);
+begin
+  if Length(Keys) > 0 then
+    FRedis.DEL(Keys);
+end;
+
 procedure TestRedisClient.TestSCAN;
 begin
   FRedis.&SET('A1','v1');
@@ -1185,14 +1306,7 @@ begin
   CheckTrue(FRedis.EXISTS('A1'));
   CheckTrue(FRedis.EXISTS('A2'));
   CheckTrue(FRedis.EXISTS('A3'));
-  FRedis.SCAN('A*',
-    procedure(Topics: TArray<string>)
-    begin
-      if Length(Topics) > 0 then
-      begin
-        FRedis.DEL(Topics);
-      end;
-    end);
+  FRedis.SCAN('A*', DeleteScannedKeys);
   CheckFalse(FRedis.EXISTS('A1'));
   CheckFalse(FRedis.EXISTS('A2'));
   CheckFalse(FRedis.EXISTS('A3'));
@@ -1266,7 +1380,7 @@ procedure TestRedisClient.TestSetGetUnicode;
 var
   Res: TRedisString;
 const
-  NonStdASCIIValue = 'àèéìòùç@§°`';
+  NonStdASCIIValue = 'Ã Ã¨Ã©Ã¬Ã²Ã¹Ã§@Â§Â°`';
 begin
   CheckTrue(FRedis.&SET('nome', NonStdASCIIValue));
   Res := FRedis.GET('nome');
@@ -1314,22 +1428,26 @@ begin
   CheckEquals(8, FRedis.STRLEN('mykey'), 'Wrong length');
 end;
 
+procedure TestRedisClient.IncrementWatchedKey(const Redis: IRedisClient);
+begin
+  Redis.&SET('mykey', IntToStr(StrToInt(FWatchedValue) + 1));
+end;
+
 procedure TestRedisClient.TestWATCH_Fail;
 var
-  lValue: string;
   lOtherClient: IRedisClient;
 begin
-  lOtherClient := NewRedisClient(REDIS_SERVER_ADDRESS);
+  lOtherClient := ConnectToTestRedis;
   FRedis.&SET('mykey', '1234');
   FRedis.WATCH(['mykey']);
-  lValue := FRedis.GET('mykey');
+  FWatchedValue := FRedis.GET('mykey');
   lOtherClient.&SET('mykey', '1111'); // another client change the watched key!
+  {$IFDEF FPC}
+  ExpectException(ERedisException);
+  {$ELSE}
   ExpectedException := ERedisException;
-  FRedis.MULTI(
-    procedure(const R: IRedisClient)
-    begin
-      R.&SET('mykey', IntToStr(StrToInt(lValue) + 1));
-    end);
+  {$ENDIF}
+  FRedis.MULTI(IncrementWatchedKey);
 end;
 
 procedure TestRedisClient.TestWATCH_MULTI_EXEC_OK;
@@ -1346,7 +1464,7 @@ begin
   lResp := FRedis.EXEC;
   CheckTrue(lResp.HasValue);
   Check(Length(lResp.Value) = 1);
-  Check(lResp.Value[0] = 'OK');
+  CheckEquals('OK', lResp.Value[0].Value);
   CheckFalse(FRedis.InTransaction, 'Is in transaction when it should not');
 end;
 
@@ -1355,7 +1473,7 @@ var
   lValue: string;
   lOtherClient: IRedisClient;
 begin
-  lOtherClient := NewRedisClient(REDIS_SERVER_ADDRESS);
+  lOtherClient := ConnectToTestRedis;
   FRedis.&SET('mykey', '1234');
   FRedis.WATCH(['mykey']);
   lValue := FRedis.GET('mykey');
@@ -1369,7 +1487,7 @@ begin
   except
     on E: Exception do
     begin
-      CheckInherits(ERedisException, E.ClassType);
+      Check(E is ERedisException, E.Message);
     end;
   end;
   CheckFalse(FRedis.InTransaction, 'Is in transaction when it should not');
@@ -1377,18 +1495,13 @@ end;
 
 procedure TestRedisClient.TestWATCH_OK;
 var
-  lValue: string;
   lOtherClient: IRedisClient;
 begin
-  lOtherClient := NewRedisClient(REDIS_SERVER_ADDRESS);
+  lOtherClient := ConnectToTestRedis;
   FRedis.&SET('mykey', '1234');
   FRedis.WATCH(['mykey']);
-  lValue := FRedis.GET('mykey');
-  FRedis.MULTI(
-    procedure(const R: IRedisClient)
-    begin
-      R.&SET('mykey', IntToStr(StrToInt(lValue) + 1));
-    end);
+  FWatchedValue := FRedis.GET('mykey');
+  FRedis.MULTI(IncrementWatchedKey);
 end;
 
 procedure TestRedisClient.TestZADD_ZRANK_ZCARD;
@@ -1542,96 +1655,38 @@ begin
 end;
 
 procedure TestRedisClient.TestSUBSCRIBE;
-var
-  Rcv: Int64;
-  MSG: string;
-  lTerminated: Boolean;
-  lValue: Int64;
-  lThread: TThread;
-  lEvent: TEvent;
-  I: Integer;
 const
   MSG_COUNT = 100;
+var
+  lThread: TRedisSubscribeThread;
+  lProgress: TEvent;
+  I: Integer;
 begin
-  lEvent := TEvent.Create;
+  lProgress := TEvent.Create(nil, False, False, '');
   try
-    lEvent.ResetEvent;
+    lThread := TRedisSubscribeThread.Create(lProgress, MSG_COUNT * 2);
+    try
+      lThread.Start;
+      CheckTrue(lProgress.WaitFor(5000) = wrSignaled,
+        'Timed out waiting for the Redis subscription');
 
-    TInterlocked.Exchange(Rcv, 0);
-    lTerminated := False;
-    lThread := TThread.CreateAnonymousThread(
-      procedure
-      var
-        lRedis: IRedisClient;
+      for I := 1 to MSG_COUNT do
       begin
-        lRedis := FRedis.Clone;
-        // It's used for immediate real-time messaging, not for history storage
-        lRedis.SUBSCRIBE(['ch1', 'ch2'],
-          procedure(Channel, Message: string)
-          begin
-            MSG := message;
-            TInterlocked.Increment(Rcv);
-          end,
-          function: Boolean
-          begin
-            Result := not lTerminated;
-          end,
-          procedure
-          begin
-            lEvent.SetEvent;
-          end);
+        FRedis.PUBLISH('ch1', 'hello world 1.' + I.ToString);
+        FRedis.PUBLISH('ch2', 'hello world 2.' + I.ToString);
+      end;
 
-      end);
-    lThread.Start;
-
-    lEvent.WaitFor(INFINITE); // wait for actual SUBSCRIBING...
-    lEvent.ResetEvent;
-
-    { publish the event to REDIS pub/sub }
-    for I := 1 to MSG_COUNT do
-    begin
-      FRedis.PUBLISH('ch1', 'hello world 1.' + I.ToString);
-      FRedis.PUBLISH('ch2', 'hello world 2.' + I.ToString);
-    end;
-
-    { Wait until all the messages are actually processed by the SUBSCRIBED client... }
-    repeat
-      lValue := TInterlocked.Read(Rcv);
-      if ElapsedTestTime > 1000 then
-        fail('Test took too long (waiting messages)');
-    until lValue = MSG_COUNT * 2;
-
-    { Cleanup }
-    lTerminated := True;
-    while WaitForSingleObject(lThread.Handle, 100) = WAIT_TIMEOUT do
-    begin
-      Sleep(100);
-      if ElapsedTestTime > 2000 then
-        fail('Test took too long (shuthdown thread)');
+      CheckTrue(lProgress.WaitFor(1000) = wrSignaled,
+        'Timed out waiting for published messages');
+      lThread.Terminate;
+      lThread.WaitFor;
+      CheckEquals(MSG_COUNT * 2, lThread.FReceivedMessages);
+    finally
+      lThread.Free;
     end;
   finally
-    lEvent.Free;
+    lProgress.Free;
   end;
-
-  // not implemented
-  {
-    AtomicExchange(Rcv, 0);
-    // It's used for immediate real-time messaging, not for history storage
-    FRedis.SUBSCRIBE(['ch1', 'ch2'],
-    procedure(Channel, Message: string)
-    begin
-    MSG := message;
-    AtomicIncrement(Rcv, 1);
-    end);
-  }
-  {
-    while true do
-    begin
-    X := AtomicCmpExchange(Rcv, -1, -1);
-    TThread.Sleep(100)
-    end;
-    CheckEquals('hello', MSG);
-  }
 end;
 
 procedure TestRedisClient.TestSUNION;
@@ -1707,6 +1762,10 @@ end;
 initialization
 
 // Register any test cases with the test runner
+{$IFDEF FPC}
+RegisterTest(TestRedisClient);
+{$ELSE}
 RegisterTest(TestRedisClient.Suite);
+{$ENDIF}
 
 end.

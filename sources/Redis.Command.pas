@@ -25,10 +25,14 @@
 
 unit Redis.Command;
 
+{$IFDEF FPC}
+  {$MODE DELPHIUNICODE}
+{$ENDIF}
+
 interface
 
 uses
-  System.SysUtils, System.Generics.Collections, Redis.Commons;
+  SysUtils, Generics.Collections, Redis.Commons;
 
 type
   TRedisCommand = class(TRedisClientBase, IRedisCommand)

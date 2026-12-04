@@ -25,9 +25,19 @@
 
 unit TestRedisValuesU;
 
+{$IFDEF FPC}
+  {$mode DelphiUnicode}
+{$ENDIF}
+
 interface
 
-uses TestFramework, Redis.Values, Redis.Commons;
+uses
+  {$IFDEF FPC}
+  fpcunit, testregistry,
+  {$ELSE}
+  TestFramework,
+  {$ENDIF}
+  Redis.Values, Redis.Commons;
 
 type
   // Test methods for Redis Values
@@ -55,7 +65,7 @@ type
 implementation
 
 uses
-  System.SysUtils;
+  SysUtils;
 
 procedure TestRedisValues.SetUp;
 begin
@@ -150,6 +160,10 @@ end;
 
 initialization
 
+{$IFDEF FPC}
+RegisterTest(TestRedisValues);
+{$ELSE}
 RegisterTest(TestRedisValues.Suite);
+{$ENDIF}
 
 end.
