@@ -25,9 +25,13 @@
 
 unit Redis.NetLib.INDY;
 
+{$IFDEF FPC}
+  {$MODE DELPHIUNICODE}
+{$ENDIF}
+
 interface
 
-uses Redis.Client, IdTCPClient, Redis.NetLib.Factory, Redis.Command,
+uses SysUtils, Redis.Client, IdTCPClient, Redis.NetLib.Factory, Redis.Command,
   Redis.Commons;
 
 type
@@ -42,11 +46,11 @@ type
     procedure Disconnect; override;
     function Receive(const Timeout: Int32): string; override;
     function ReceiveBytes(const ACount: Int64; const Timeout: Int32)
-      : System.TArray<System.Byte>; override;
+      : TBytes; override;
     procedure Send(const Value: string); override;
     procedure SendCmd(const Values: IRedisCommand); override;
-    procedure Write(const Bytes: System.TArray<System.Byte>); override;
-    procedure WriteCrLf(const Bytes: System.TArray<System.Byte>); override;
+    procedure Write(const Bytes: TBytes); override;
+    procedure WriteCrLf(const Bytes: TBytes); override;
     function LastReadWasTimedOut: boolean; override;
     function LibName: string; override;
   end;
@@ -55,7 +59,7 @@ type
 implementation
 
 uses
-  System.SysUtils, idGlobal, IdIOHandler;
+  idGlobal, IdIOHandler;
 
 { TRedisTCPLibINDY }
 
@@ -102,7 +106,7 @@ begin
 end;
 
 function TRedisTCPLibINDY.ReceiveBytes(const ACount: Int64;
-  const Timeout: Int32): System.TArray<System.Byte>;
+  const Timeout: Int32): TBytes;
 begin
   FTCPClient.IOHandler.ReadBytes(TIdBytes(Result), ACount);
 end;
@@ -119,12 +123,12 @@ begin
   write(Values.ToRedisCommand);
 end;
 
-procedure TRedisTCPLibINDY.Write(const Bytes: System.TArray<System.Byte>);
+procedure TRedisTCPLibINDY.Write(const Bytes: TBytes);
 begin
   FTCPClient.IOHandler.WriteDirect(TIdBytes(Bytes));
 end;
 
-procedure TRedisTCPLibINDY.WriteCrLf(const Bytes: System.TArray<System.Byte>);
+procedure TRedisTCPLibINDY.WriteCrLf(const Bytes: TBytes);
 begin
   write(Bytes);
   FTCPClient.IOHandler.Write(#13);

@@ -1,5 +1,9 @@
 unit RedisMQ.Commands;
 
+{$IFDEF FPC}
+  {$MODE DELPHIUNICODE}
+{$ENDIF}
+
 interface
 
 const

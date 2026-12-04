@@ -34,10 +34,19 @@ unit TestRedisMQ;
 
 }
 
+{$IFDEF FPC}
+  {$MODE DELPHIUNICODE}
+{$ENDIF}
+
 interface
 
 uses
-  TestFramework, RedisMQ, Redis.Commons, Redis.Client, Redis.NetLib.Indy, System.SysUtils;
+  {$IFDEF FPC}
+  fpcunit, testregistry,
+  {$ELSE}
+  TestFramework,
+  {$ENDIF}
+  RedisMQ, Redis.Commons, Redis.Client, Redis.NetLib.Indy, SysUtils;
 
 type
   // Test methods for class TRedisMQ
@@ -252,6 +261,10 @@ end;
 initialization
 
 // Register any test cases with the test runner
-// RegisterTest(TestTRedisMQ.Suite);
+  {$IFDEF FPC}
+  //RegisterTest(TestTRedisMQ);
+  {$ELSE}
+  //RegisterTest(TestTRedisMQ.Suite);
+  {$ENDIF}
 
 end.

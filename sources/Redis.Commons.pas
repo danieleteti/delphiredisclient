@@ -24,12 +24,16 @@
 
 unit Redis.Commons;
 
+{$IFDEF FPC}
+  {$MODE DELPHIUNICODE}
+{$ENDIF}
+
 {$SCOPEDENUMS ON}
 
 interface
 
 uses
-  System.SysUtils, Redis.Values;
+  SysUtils, Redis.Values;
 
 var
   RedisDefaultSubscribeTimeout: UInt32 = 1000;
@@ -76,9 +80,19 @@ type
   IRedisCommand = interface;
   IRedisClient = interface;
 
+  {$IFDEF FPC} // No anonymous method support
+  TRedisTransactionProc = procedure(const Redis: IRedisClient) of object;
+  TRedisTimeoutCallback = function: boolean of object;
+  TRedisAction = procedure of object;
+  TRedisScanCallback = procedure(Arg1: TArray<string>) of object;
+  TRedisSubscribeCallback = procedure(Arg1, Arg2: string) of object;
+  {$ELSE}
   TRedisTransactionProc = reference to procedure(const Redis: IRedisClient);
   TRedisTimeoutCallback = reference to function: boolean;
   TRedisAction = TProc;
+  TRedisScanCallback = TProc<TArray<string>>;
+  TRedisSubscribeCallback = TProc<string, string>;
+  {$ENDIF}
 
   IRedisClient = interface
     ['{566C20FF-7D9F-4DAC-9B0E-A8AA7D29B0B4}']
@@ -302,7 +316,7 @@ type
     procedure AUTH(const aPassword: string); overload;
     procedure AUTH(const aUsername, aPassword: string); overload;
     function MOVE(const aKey: string; const aDB: Byte): boolean;
-    procedure SCAN(aPattern: string; aCallback: TProc<TArray<string>>);
+    procedure SCAN(aPattern: string; aCallback: TRedisScanCallback);
 
     // raw execute
     function ExecuteAndGetRESPArray(const RedisCommand: IRedisCommand): TRedisRESPArray;
@@ -312,7 +326,7 @@ type
 
     // pubsub
     procedure SUBSCRIBE(const AChannels: array of string;
-      aCallback: TProc<string, string>;
+      aCallback: TRedisSubscribeCallback;
       aContinueOnTimeoutCallback: TRedisTimeoutCallback = nil;
       aAfterSubscribe: TRedisAction = nil);
     function PUBLISH(const aChannel: string; aMessage: string): Integer;
@@ -369,7 +383,7 @@ type
     procedure SendCmd(const Values: IRedisCommand);
     function Receive(const Timeout: Int32): string;
     function ReceiveBytes(const aCount: Int64; const Timeout: Int32)
-      : System.TArray<System.Byte>;
+      : TBytes; {: System.TArray<System.Byte>;}
     procedure Disconnect;
     function LastReadWasTimedOut: boolean;
     function LibName: string;

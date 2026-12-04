@@ -25,6 +25,10 @@
 
 unit RedisMQ;
 
+{$IFDEF FPC}
+  {$MODE DELPHIUNICODE}
+{$ENDIF}
+
 interface
 
 uses
@@ -71,7 +75,7 @@ implementation
 
 { TRedisMQ }
 
-uses RedisMQ.Commands, System.SysUtils, IdGlobal, IdHash, Redis.Values;
+uses RedisMQ.Commands, SysUtils, IdGlobal, IdHash, Redis.Values;
 
 function TRedisMQ.ConsumeTopic(const TopicName: string; out Value: string; out MessageID: string;
   Timeout: UInt64;
@@ -210,7 +214,7 @@ end;
 
 function TRedisMQ.GenerateMessageID(const aTopicName, aMessage: string): string;
 begin
-  Result := IntToStr(FRedisClient.INCR(PREFIX + aTopicName + '::uuid'));
+  Result := string(IntToStr(FRedisClient.INCR(PREFIX + aTopicName + '::uuid')));
 end;
 
 procedure TRedisMQ.PublishToTopic(const TopicName, Value: string);

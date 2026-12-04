@@ -6,6 +6,8 @@ If you use an older Delphi version you have to use [Delphi Redis Client Version 
 
 Delphi REDIS Client works on mobile since the first version (or so) and since Delphi 10.2 Tokyo it works on Linux too (tested Ubuntu 16.x LTS).
 
+Delphi Redis Client also supports Free Pascal (FPC) and has been tested with FPC 3.2.2 on Windows and Ubuntu 20.04 LTS.
+
 Delphi Redis Client is able to send all Redis commands and read the response using an internal parser. Moreover, many popular commands have a specialized dedicated methods which simplifies utilization.
 
 This is the Redis Client interface used to connect, send commands and manager the Redis server. Many methods are 1-1 mapping to the Redis command with the same name (eg. SET is a map to the Redis SET command). Hi level methods implementing some integration design pattern are planned (e.g. Push a JSONObject, Pop a Stream and so on).

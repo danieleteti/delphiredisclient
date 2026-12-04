@@ -25,9 +25,13 @@
 
 unit Redis.NetLib.Factory;
 
+{$IFDEF FPC}
+  {$MODE DELPHIUNICODE}
+{$ENDIF}
+
 interface
 
-uses Redis.Client, System.Generics.Collections, System.SysUtils, Redis.Command,
+uses Redis.Client, Generics.Collections, SysUtils, Redis.Command,
   Redis.Commons;
 
 type
@@ -43,7 +47,7 @@ type
     procedure WriteCrLf(const Bytes: TBytes); virtual; abstract;
     function Receive(const Timeout: Int32): string; virtual; abstract;
     function ReceiveBytes(const ACount: Int64; const Timeout: Int32)
-      : System.TArray<System.Byte>; virtual; abstract;
+      : TBytes; virtual; abstract;
     procedure Disconnect; virtual; abstract;
     function LastReadWasTimedOut: boolean; virtual; abstract;
     function LibName: string; virtual;
